@@ -1,0 +1,10 @@
+{
+  "appName": "我的网页应用",
+  "bundleId": "com.example.webapp",
+  "websiteURL": "https://example.com",
+  "allowedHosts": [],
+  "externalSchemes": [],
+  "version": "1.0.0",
+  "buildNumber": "1",
+  "iconBackground": "#2563EB"
+}

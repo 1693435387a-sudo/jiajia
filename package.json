@@ -1,0 +1,10 @@
+{
+  "name": "web-to-ipa-starter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/generate-project.mjs --check",
+    "icon": "node scripts/generate-placeholder-icon.mjs"
+  }
+}

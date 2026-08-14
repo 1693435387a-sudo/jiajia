@@ -1,0 +1,8 @@
+build/
+DerivedData/
+WebToIPA.xcodeproj/
+WebToIPA/Generated/Info.plist
+build-info.json
+*.xcuserstate
+xcuserdata/
+.DS_Store

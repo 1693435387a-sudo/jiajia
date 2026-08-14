@@ -1,0 +1,164 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      XCODEGEN_VERSION: "2.46.0"
+      XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate app configuration
+        run: node scripts/generate-project.mjs --check
+
+      - name: Install pinned XcodeGen
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          install_dir="$RUNNER_TEMP/xcodegen-dist"
+          curl --fail --location --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
+            --output "$archive"
+          echo "${XCODEGEN_SHA256}  ${archive}" | shasum -a 256 --check
+          mkdir -p "$install_dir"
+          unzip -q "$archive" -d "$install_dir"
+          sudo "$install_dir/xcodegen/install.sh"
+          xcodegen --version
+
+      - name: Generate placeholder icon when needed
+        run: node scripts/generate-placeholder-icon.mjs
+
+      - name: Generate Xcode project
+        run: node scripts/generate-project.mjs
+
+      - name: Show build environment
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -list -project WebToIPA.xcodeproj
+
+      - name: Build unsigned iOS application
+        run: |
+          set -euo pipefail
+          derived="$RUNNER_TEMP/DerivedData"
+          products="$RUNNER_TEMP/Products"
+          mkdir -p "$derived" "$products"
+
+          xcodebuild \
+            -project WebToIPA.xcodeproj \
+            -scheme WebToIPA \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived" \
+            CONFIGURATION_BUILD_DIR="$products" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            PROVISIONING_PROFILE='' \
+            PROVISIONING_PROFILE_SPECIFIER='' \
+            clean build
+
+      - name: Package and verify unsigned IPA
+        run: |
+          set -euo pipefail
+          products="$RUNNER_TEMP/Products"
+          package_root="$(mktemp -d "$RUNNER_TEMP/ipa-stage.XXXXXX")"
+          output_dir="$GITHUB_WORKSPACE/build/output"
+          ipa_path="$output_dir/WebToIPA-unsigned.ipa"
+
+          shopt -s nullglob
+          apps=( "$products"/*.app )
+          shopt -u nullglob
+          if (( ${#apps[@]} != 1 )); then
+            printf '::error::Expected exactly one top-level .app, found %d\n' "${#apps[@]}"
+            /usr/bin/find "$products" -print
+            exit 1
+          fi
+
+          app_path="${apps[0]}"
+          app_name="$(basename "$app_path")"
+          staged_app="$package_root/Payload/$app_name"
+
+          mkdir -p "$package_root/Payload" "$output_dir"
+          test ! -e "$ipa_path"
+          /usr/bin/ditto "$app_path" "$staged_app"
+
+          info_plist="$staged_app/Info.plist"
+          test -f "$info_plist"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info_plist")"
+          test -f "$staged_app/$executable"
+
+          platform="$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$info_plist")"
+          if [[ "$platform" != "iphoneos" ]]; then
+            echo "::error::Built the wrong platform: $platform"
+            exit 1
+          fi
+
+          if signature_output="$(/usr/bin/codesign -dvv "$staged_app" 2>&1)"; then
+            echo '::error::The application unexpectedly contains a code signature'
+            printf '%s\n' "$signature_output"
+            exit 1
+          fi
+          if [[ "$signature_output" != *'code object is not signed at all'* ]]; then
+            echo '::error::codesign failed for a reason other than an absent signature'
+            printf '%s\n' "$signature_output"
+            exit 1
+          fi
+
+          test ! -e "$staged_app/_CodeSignature"
+          test ! -e "$staged_app/embedded.mobileprovision"
+          (
+            cd "$package_root"
+            COPYFILE_DISABLE=1 /usr/bin/zip -qry "$ipa_path" Payload
+          )
+
+          test -s "$ipa_path"
+          /usr/bin/unzip -tq "$ipa_path"
+          listing="$(/usr/bin/unzip -Z1 "$ipa_path")"
+          printf '%s\n' "$listing" | grep -Fqx "Payload/$app_name/Info.plist"
+          if printf '%s\n' "$listing" | grep -Fq "Payload/$app_name/_CodeSignature/"; then
+            echo '::error::IPA unexpectedly contains _CodeSignature'
+            exit 1
+          fi
+          if printf '%s\n' "$listing" | grep -Fqx "Payload/$app_name/embedded.mobileprovision"; then
+            echo '::error::IPA unexpectedly contains embedded.mobileprovision'
+            exit 1
+          fi
+
+          (
+            cd "$output_dir"
+            /usr/bin/shasum -a 256 "$(basename "$ipa_path")" > "$(basename "$ipa_path").sha256"
+          )
+          cp "$GITHUB_WORKSPACE/build-info.json" "$output_dir/build-info.json"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: WebToIPA-unsigned
+          path: build/output/
+          if-no-files-found: error
+          retention-days: 14
