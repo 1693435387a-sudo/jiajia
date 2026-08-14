@@ -90,7 +90,7 @@ jobs:
             DEVELOPMENT_TEAM='' \
             PROVISIONING_PROFILE='' \
             PROVISIONING_PROFILE_SPECIFIER='' \
-            clean build
+            build
 
       - name: Package and verify unsigned IPA
         run: |
