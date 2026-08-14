@@ -36,11 +36,9 @@
 
 ## 生成 IPA
 
-1. 新建一个 GitHub 仓库，把本目录中的全部文件推送进去。
-2. 在仓库中打开 `Actions`。
-3. 选择 `Build unsigned IPA`。
-4. 点击 `Run workflow`。
-5. 构建完成后，在该次运行底部下载 `WebToIPA-unsigned` artifact。
+推送到 GitHub 的 `main` 分支后会自动构建。也可以在仓库中打开 `Actions`，选择 `Build unsigned IPA`，点击 `Run workflow` 手动重建。
+
+构建完成后，在该次运行底部下载 `WebToIPA-unsigned` artifact。
 
 artifact 中包含：
 

@@ -2,6 +2,16 @@ name: Build unsigned IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - app-config.json
+      - project.yml
+      - package.json
+      - scripts/**
+      - WebToIPA/**
+      - .github/workflows/build-unsigned-ipa.yml
 
 permissions:
   contents: read
